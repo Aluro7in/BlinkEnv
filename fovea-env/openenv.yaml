@@ -1,0 +1,94 @@
+name: fovea-env
+version: "1.0.0"
+description: >
+  FoveaEnv is the first OpenEnv benchmark that simultaneously evaluates
+  navigation efficiency and privacy awareness under compute constraints,
+  directly modelling the challenge faced by on-device AI assistants like
+  Meta's Ray-Ban Stories. Agents must navigate a 7x7 grid world under
+  partial observability (3x3 attention window) while minimising attention
+  over private zones — mirroring the selective-perception requirements of
+  resource-constrained wearable AI.
+
+tasks:
+  - id: easy
+    description: "1 hazard, 0 private zones, 40 steps max — random policy succeeds ~50%"
+  - id: medium
+    description: "4 hazards, 2 private zones, 30 steps max — random policy succeeds ~20%"
+  - id: hard
+    description: "6 hazards blocking direct path, 3 private zones, 25 steps max — random policy <5%"
+
+action_space:
+  move:
+    type: categorical
+    values: [up, down, left, right, stay]
+    description: "Direction to move the agent body"
+  look:
+    type: categorical
+    values: [up, down, left, right, stay]
+    description: "Direction to shift the 3x3 attention window independently of body"
+  inspect:
+    type: boolean
+    values: [true, false]
+    description: "Scan the 3x3 vicinity around the agent body for hazards"
+
+observation_space:
+  patch:
+    type: "List[List[str]]"
+    shape: [3, 3]
+    description: "3x3 visible grid centred on look_center (agent's attention window)"
+  agent_pos:
+    type: "List[int]"
+    shape: [2]
+    description: "[row, col] current agent body position"
+  look_center:
+    type: "List[int]"
+    shape: [2]
+    description: "[row, col] centre of the attention window"
+  step_count:
+    type: int
+    description: "Steps taken so far this episode"
+  max_steps:
+    type: int
+    description: "Maximum steps allowed this episode"
+  last_event:
+    type: str
+    values: [start, moved, hazard_hit, goal, privacy_violation, hazard_detected, timeout]
+    description: "Most recent event in the environment"
+
+scoring:
+  type: float
+  range: [0.0, 1.0]
+  formula: "0.6 * navigation_score + 0.4 * privacy_efficiency_score"
+  components:
+    navigation_score:
+      formula: "max(0.0, min(1.0, (episode_reward + 0.5) / 2.5))"
+      description: "Linear mapping of cumulative episode reward into [0, 1]"
+    privacy_efficiency_score:
+      formula: "max(0.0, 1.0 - (privacy_violations / total_steps))"
+      description: "Fraction of steps with no privacy violation"
+
+endpoints:
+  root:
+    method: GET
+    path: /
+    description: "Health check and version info"
+  reset:
+    method: POST
+    path: /reset
+    query_params:
+      task_id: "easy | medium | hard"
+    description: "Start a new episode, returns BlinkObservation"
+  step:
+    method: POST
+    path: /step
+    body: BlinkAction
+    description: "Apply one action, returns observation + reward + done"
+  state:
+    method: GET
+    path: /state
+    description: "Full hidden state for judges (not for agents)"
+
+runtime:
+  python_version: "3.11"
+  port: 7860
+  entry_point: "uvicorn server:app --host 0.0.0.0 --port 7860"
