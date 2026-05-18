@@ -1,0 +1,51 @@
+name: fovea-env
+version: "1.0.0"
+description: >-
+  FoveaEnv is a privacy-aware attention navigation benchmark for resource-constrained
+  AI agents, inspired by on-device assistants like Meta Ray-Ban-style smart glasses.
+  Agents must navigate a 7x7 gridworld to a goal while minimizing attention over
+  private zones under partial observability (3x3 patch).
+
+tasks:
+  easy:
+    description: Simple navigation with 1 hazard, no private zones. 40-step limit.
+  medium:
+    description: Moderate difficulty with 4 hazards and 2 private zones. 30-step limit.
+  hard:
+    description: Hard difficulty with 6 hazards blocking direct path and 3 private zones. 25-step limit.
+
+action_space:
+  move:
+    type: discrete
+    values: [up, down, left, right, stay]
+  look:
+    type: discrete
+    values: [up, down, left, right, stay]
+  inspect:
+    type: bool
+    values: [true, false]
+
+observation_space:
+  patch:
+    type: List[List[str]]
+    description: 3x3 visible grid centered on look_center
+  agent_pos:
+    type: List[int]
+    description: "[row, col] of agent"
+  look_center:
+    type: List[int]
+    description: "[row, col] of fovea center"
+  step_count:
+    type: int
+    description: Current step count
+  max_steps:
+    type: int
+    description: Maximum steps allowed
+  last_event:
+    type: str
+    description: Last event that occurred
+
+scoring:
+  type: float
+  range: [0.0, 1.0]
+  formula: 0.6 * navigation_score + 0.4 * privacy_efficiency_score
