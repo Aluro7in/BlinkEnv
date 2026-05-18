@@ -31,5 +31,16 @@ scoring:
   range: (0.0001, 0.9999)
   formula: "strict_clamp(0.6 * navigation_score + 0.4 * privacy_efficiency_score, 0.0001, 0.9999)"
   components:
-    navigation_score: "Normalized episode reward clamped to 0.0001..0.9999"
-    privacy_efficiency_score: "Privacy efficiency clamped to 0.0001..0.9999"
+    navigation_score: "Sigmoid of episode_reward, clamped to (0.0001, 0.9999)"
+    privacy_efficiency_score: "exp(-violation_rate), clamped to (0.0001, 0.9999)"
+
+endpoints:
+  reset: "POST /reset — body: {task_id: easy|medium|hard}"
+  step: "POST /step — body: {move, look, inspect}"
+  state: "GET /state — returns full hidden grid state"
+  health: "GET /health — returns {status: ok}"
+
+runtime:
+  python_version: "3.10"
+  port: 7860
+  entry_point: app.py
