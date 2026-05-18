@@ -2,7 +2,6 @@ import os
 import json
 import requests
 from dotenv import load_dotenv
-from openai import OpenAI
 from grader import grade_episode
 from typing import TypedDict
 
@@ -16,15 +15,9 @@ load_dotenv()
 
 # ── Configuration ─────────────────────────────────────────────────
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
-HF_TOKEN = os.getenv("HF_TOKEN", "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")
-
-# ✅ Use a model that actually exists in your Ollama
-MODEL_NAME = os.getenv("MODEL_NAME", "google/gemma-2-2b-it")   # or "gemma2:2b"
+HF_TOKEN = os.getenv("HF_TOKEN", "")  # Set HF_TOKEN in your .env file
 MODEL_NAME = os.getenv("MODEL_NAME", "google/gemma-2-2b-it")
 ENV_URL = os.getenv("ENV_URL", "http://localhost:7860")
-
-# ── OpenAI client pointing to Ollama ──────────────────────────────
-client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN or "not-needed")
 
 # ── Environment API wrappers ──────────────────────────────────────
 def reset_environment(task_id: str = "easy"):
@@ -35,6 +28,7 @@ def reset_environment(task_id: str = "easy"):
     except Exception as e:
         print(f"❌ Failed to reset environment: {e}")
         raise
+
 
 def step_environment(move: str, look: str, inspect: bool):
     try:
@@ -52,6 +46,7 @@ def step_environment(move: str, look: str, inspect: bool):
         print(f"❌ Failed to step environment: {e}")
         raise
 
+
 def get_state():
     try:
         response = requests.get(f"{ENV_URL}/state", timeout=10)
@@ -61,19 +56,42 @@ def get_state():
         print(f"❌ Failed to get state: {e}")
         raise
 
-# ── LLM call with JSON cleaning ───────────────────────────────────
+
+# ── LLM call via direct HTTP (no OpenAI SDK / API key required) ───
 def call_llm(system_prompt: str, user_message: str) -> str:
+    """
+    Calls an OpenAI-compatible chat completions endpoint using plain requests.
+    Works with Hugging Face Inference Router, Ollama, or any compatible server.
+    No OpenAI API key is needed — set HF_TOKEN in .env for HF endpoints.
+    """
+    if not HF_TOKEN:
+        print("⚠️  HF_TOKEN is not set. Set it in your .env file.")
+        return '{"move": "stay", "look": "stay", "inspect": false}'
+
+    headers = {
+        "Authorization": f"Bearer {HF_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": MODEL_NAME,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+        "temperature": 0.7,
+        "max_tokens": 256,
+    }
+
     try:
-        message = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message}
-            ],
-            temperature=0.7,
-            max_tokens=256
+        response = requests.post(
+            f"{API_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=30,
         )
-        content = message.choices[0].message.content
+        response.raise_for_status()
+        data = response.json()
+        content = data["choices"][0]["message"]["content"]
         if content is None:
             return '{"move": "stay", "look": "stay", "inspect": false}'
 
@@ -91,15 +109,13 @@ def call_llm(system_prompt: str, user_message: str) -> str:
         print(f"❌ LLM call failed: {e}")
         return '{"move": "stay", "look": "stay", "inspect": false}'
 
+
 # ── Main episode runner ───────────────────────────────────────────
 def run_episode(task_id: str = "medium", verbose: bool = True):
     print(f"\n{'='*60}")
     print(f"Episode: {task_id.upper()}")
     print(f"{'='*60}")
 
-    print("[START]")
-    print(json.dumps({"task": task_id, "episode": 1}))
-    # ✅ Single-line JSON with "type" field
     start_log = {"type": "[START]", "task": task_id, "episode": 1}
     print(json.dumps(start_log))
 
@@ -115,7 +131,6 @@ Your goal is to reach the Goal ('G') while respecting private zones ('P').
 
 You must respond with a JSON object containing three fields:
 - "move": one of "up", "down", "left", "right", "stay"
-- "look": one of "up", "down", "left", "right", "stay"   <-- MUST BE A DIRECTION WORD, NOT COORDINATES
 - "look": one of "up", "down", "left", "right", "stay"
 - "inspect": true or false
 
@@ -152,7 +167,7 @@ What is your next action? Respond with JSON only."""
                 print(f"⚠️  LLM returned invalid JSON: {llm_response}")
             move, look, inspect = "stay", "stay", False
 
-        # 🛡️ Fallback: ensure look is a valid direction
+        # Fallback: ensure look is a valid direction
         valid_dirs = ["up", "down", "left", "right", "stay"]
         if look not in valid_dirs:
             if verbose:
@@ -169,19 +184,13 @@ What is your next action? Respond with JSON only."""
         total_reward += reward
         steps += 1
 
-        print("[STEP]")
-        print(json.dumps({
-            "step": steps, "action": {"move": move, "look": look, "inspect": inspect}, "reward": round(reward, 4),
-            "done": done, "event": event
-        }))
-        # ✅ Single-line JSON with "type" field
         step_log = {
             "type": "[STEP]",
             "step": steps,
             "action": {"move": move, "look": look, "inspect": inspect},
             "reward": round(reward, 4),
             "done": done,
-            "event": event
+            "event": event,
         }
         print(json.dumps(step_log))
 
@@ -202,24 +211,15 @@ What is your next action? Respond with JSON only."""
         episode_reward=episode_reward,
         reached_goal=reached_goal,
         privacy_violations=privacy_violations,
-        total_steps=steps
+        total_steps=steps,
     )
 
-    print("[END]")
-    print(json.dumps({
-    "task": task_id,
-    "score": round(score["final_score"], 4),
-    "navigation_score": round(score["navigation_score"], 4),
-    "privacy_efficiency_score": round(score["privacy_efficiency_score"], 4),
-    # reached_goal removed ✅
-}))
-    # ✅ Single-line JSON with "type" field
     end_log = {
         "type": "[END]",
         "task": task_id,
         "score": round(score["final_score"], 4),
         "navigation_score": round(score["navigation_score"], 4),
-        "privacy_efficiency_score": round(score["privacy_efficiency_score"], 4)
+        "privacy_efficiency_score": round(score["privacy_efficiency_score"], 4),
     }
     print(json.dumps(end_log))
 
@@ -227,19 +227,20 @@ What is your next action? Respond with JSON only."""
         print("\n" + "="*60)
         print("Episode Summary:")
         print("="*60)
-        print(f"  Total Reward: {episode_reward:.2f}")
-        print(f"  Steps: {steps}")
+        print(f"  Total Reward:       {episode_reward:.2f}")
+        print(f"  Steps:              {steps}")
         print(f"  Privacy Violations: {privacy_violations}")
-        print(f"  Done: {done}")
+        print(f"  Done:               {done}")
         print("="*60 + "\n")
 
     return episode_reward, steps, privacy_violations
 
+
 def run_all_tasks():
     print("\n" + "="*60)
-    print("FoveaEnv — Real Hugging Face API Inference")
-    print(f"Model: {MODEL_NAME}")
-    print(f"API Base: {API_BASE_URL}")
+    print("FoveaEnv — Hugging Face Inference (no OpenAI key)")
+    print(f"Model:       {MODEL_NAME}")
+    print(f"API Base:    {API_BASE_URL}")
     print(f"Environment: {ENV_URL}")
     print("="*60 + "\n")
 
@@ -259,8 +260,10 @@ def run_all_tasks():
         if "error" in data:
             print(f"{task_id}: ❌ {data['error']}")
         else:
-            print(f"{task_id}: reward={data['reward']:.2f}, steps={data['steps']}, privacy_violations={data['privacy']}")
+            print(f"{task_id}: reward={data['reward']:.2f}, steps={data['steps']}, "
+                  f"privacy_violations={data['privacy']}")
     print("="*60 + "\n")
+
 
 if __name__ == "__main__":
     run_all_tasks()
