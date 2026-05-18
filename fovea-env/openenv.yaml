@@ -1,0 +1,25 @@
+name: fovea-env
+version: "1.0.0"
+description: Privacy-aware attention navigation benchmark for resource-constrained AI agents inspired by Meta Ray-Ban-style assistants.
+tasks:
+  - id: easy
+    description: Single hazard and no private zones for warm-up navigation.
+  - id: medium
+    description: Mixed hazards and private zones requiring attention trade-offs.
+  - id: hard
+    description: Blocked direct route with dense hazards and privacy constraints.
+action_space:
+  move: [up, down, left, right, stay]
+  look: [up, down, left, right, stay]
+  inspect: [true, false]
+observation_space:
+  - patch
+  - agent_pos
+  - look_center
+  - step_count
+  - max_steps
+  - last_event
+scoring:
+  type: float
+  range: [0.0, 1.0]
+  formula: 0.6 * navigation_score + 0.4 * privacy_efficiency_score
