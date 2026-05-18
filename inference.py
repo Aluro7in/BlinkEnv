@@ -1,8 +1,6 @@
 import os
 import json
 import requests
-from dotenv import load_dotenv
-from openai import OpenAI
 from grader import grade_episode
 from typing import TypedDict
 
@@ -12,19 +10,18 @@ class GradeResult(TypedDict):
     privacy_efficiency_score: float
     reached_goal: bool
 
-load_dotenv()
-
 # ── Configuration ─────────────────────────────────────────────────
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
-HF_TOKEN = os.getenv("HF_TOKEN", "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")
+HF_TOKEN = os.getenv("HF_TOKEN")
 
-# ✅ Use a model that actually exists in your Ollama
-MODEL_NAME = os.getenv("MODEL_NAME", "google/gemma-2-2b-it")   # or "gemma2:2b"
+if not HF_TOKEN:
+    raise RuntimeError(
+        "HF_TOKEN environment variable is required. "
+        "Set it to your Hugging Face API token."
+    )
+
 MODEL_NAME = os.getenv("MODEL_NAME", "google/gemma-2-2b-it")
 ENV_URL = os.getenv("ENV_URL", "http://localhost:7860")
-
-# ── OpenAI client pointing to Ollama ──────────────────────────────
-client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN or "not-needed")
 
 # ── Environment API wrappers ──────────────────────────────────────
 def reset_environment(task_id: str = "easy"):
@@ -64,16 +61,26 @@ def get_state():
 # ── LLM call with JSON cleaning ───────────────────────────────────
 def call_llm(system_prompt: str, user_message: str) -> str:
     try:
-        message = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message}
-            ],
-            temperature=0.7,
-            max_tokens=256
+        response = requests.post(
+            f"{API_BASE_URL}/chat/completions",
+            json={
+                "model": MODEL_NAME,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message}
+                ],
+                "temperature": 0.7,
+                "max_tokens": 256
+            },
+            headers={
+                "Authorization": f"Bearer {HF_TOKEN}",
+                "Content-Type": "application/json"
+            },
+            timeout=30
         )
-        content = message.choices[0].message.content
+        response.raise_for_status()
+        data = response.json()
+        content = data["choices"][0]["message"]["content"]
         if content is None:
             return '{"move": "stay", "look": "stay", "inspect": false}'
 
